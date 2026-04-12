@@ -1,34 +1,35 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { adminAPI } from '../../services/api';
 import Navbar from '../../components/Navbar';
-import '../../css/AdminDashboard.css';
-import { BookOpen, Cog, GraduationCap, Landmark, Presentation } from 'lucide-react';
+import '../../css/AdminDashboard.css'; // Your beautiful CSS!
+import { BookOpen, Cog, GraduationCap, Presentation } from 'lucide-react';
 
 const AdminDashboard = () => {
+    const { user, logout } = useAuth();
+    const token = localStorage.getItem('token');
 
-    const [activeTab, setActiveTab] = useState('departments');
+    const [activeTab, setActiveTab] = useState('courses');
 
-    const [departments, setDepartments] = useState([]);
+    // Data States
     const [courses, setCourses] = useState([]);
-    const [students, setStudents] = useState([]);
     const [teachers, setTeachers] = useState([]);
+    const [departments, setDepartments] = useState([]); // Needed for dropdowns
     const [loading, setLoading] = useState(true);
 
-    const [deptForm, setDeptForm] = useState({ departmentName: '', description: '' });
-    const [deptLoading, setDeptLoading] = useState(false);
-
+    // Form States
     const [courseForm, setCourseForm] = useState({
         courseCode: '', courseName: '', description: '',
-        credits: '', semester: '', teacherId: '', departmentId: ''
+        credits: '', semester: '', departmentId: '',
+        teacherId:''
     });
     const [courseLoading, setCourseLoading] = useState(false);
 
-    // Enroll form
-    const [enrollForm, setEnrollForm] = useState({ studentId: '', courseId: '' });
-    const [enrollLoading, setEnrollLoading] = useState(false);
+    const [teacherForm, setTeacherForm] = useState({
+        fullName: '', email: '', password: '', employeeId: '', phoneNumber: '', departmentId: ''
+    });
+    const [teacherLoading, setTeacherLoading] = useState(false);
 
-    // Alerts
+    // Alert State
     const [alert, setAlert] = useState(null);
 
     const showAlert = (type, message) => {
@@ -36,115 +37,88 @@ const AdminDashboard = () => {
         setTimeout(() => setAlert(null), 4000);
     };
 
+    // Fetch Initial Data
     const fetchAll = useCallback(async () => {
         setLoading(true);
         try {
-            const [deptRes, courseRes, studentRes, teacherRes] = await Promise.all([
-                adminAPI.getAllDepartments(),
-                adminAPI.getAllCourses(),
-                adminAPI.getAllStudents(),
-                adminAPI.getAllTeachers()
+            const headers = { 'Authorization': `Bearer ${token}` };
+
+            // Run fetches in parallel
+            const [courseRes, teacherRes, deptRes] = await Promise.all([
+                fetch('https://qr-attendance-backend-6m6c.onrender.com/api/admin/courses', { headers }),
+                fetch('https://qr-attendance-backend-6m6c.onrender.com/api/admin/teachers', { headers }),
+                fetch('https://qr-attendance-backend-6m6c.onrender.com/api/departments') // Public endpoint
             ]);
-            setDepartments(deptRes.data);
-            setCourses(courseRes.data);
-            setStudents(studentRes.data);
-            setTeachers(teacherRes.data);
+
+            if (courseRes.ok) setCourses(await courseRes.json());
+            if (teacherRes.ok) setTeachers(await teacherRes.json());
+            if (deptRes.ok) setDepartments(await deptRes.json());
+
         } catch (error) {
             console.error('Failed to load data:', error);
-            showAlert('error', 'Failed to load data');
+            showAlert('error', 'Failed to load dashboard data');
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [token]);
 
     useEffect(() => { fetchAll(); }, [fetchAll]);
 
-    // ---- Department Handlers ----
-    const handleCreateDept = async (e) => {
-        e.preventDefault();
-        setDeptLoading(true);
-        try {
-            await adminAPI.createDepartment(deptForm);
-            setDeptForm({ departmentName: '', description: '' });
-            await fetchAll();
-            showAlert('success', `Department "${deptForm.departmentName}" created!`);
-        } catch (error) {
-            showAlert('error', error.response?.data?.message || 'Failed to create department');
-        } finally {
-            setDeptLoading(false);
-        }
-    };
+    // ---- Handlers ----
 
-    const handleDeleteDept = async (id, name) => {
-        if (!window.confirm(`Delete department "${name}"?`)) return;
-        try {
-            await adminAPI.deleteDepartment(id);
-            await fetchAll();
-            showAlert('success', `Department deleted`);
-        } catch (error) {
-            showAlert('error', 'Failed to delete department');
-        }
-    };
-
-    // ---- Course Handlers ----
     const handleCreateCourse = async (e) => {
         e.preventDefault();
         setCourseLoading(true);
         try {
-            await adminAPI.createCourse({
-                ...courseForm,
-                credits: parseInt(courseForm.credits),
-                teacherId: parseInt(courseForm.teacherId),
-                departmentId: parseInt(courseForm.departmentId)
+            const response = await fetch('https://qr-attendance-backend-6m6c.onrender.com/api/admin/courses', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({
+                    ...courseForm,
+                    credits: parseInt(courseForm.credits),
+                    department: { id: parseInt(courseForm.departmentId) },
+                    teacher: { id: parseInt(courseForm.teacherId) }
+                })
             });
-            setCourseForm({
-                courseCode: '', courseName: '', description: '',
-                credits: '', semester: '', teacherId: '', departmentId: ''
-            });
+
+            if (!response.ok) throw new Error('Failed to create course');
+
+            setCourseForm({ courseCode: '', courseName: '', description: '', credits: '', semester: '', departmentId: '',teacherId: '' });
             await fetchAll();
             showAlert('success', `Course "${courseForm.courseCode}" created!`);
         } catch (error) {
-            showAlert('error', error.response?.data?.message || 'Failed to create course');
+            showAlert('error', error.message);
         } finally {
             setCourseLoading(false);
         }
     };
 
-    const handleDeleteCourse = async (id, code) => {
-        if (!window.confirm(`Delete course "${code}"?`)) return;
-        try {
-            await adminAPI.deleteCourse(id);
-            await fetchAll();
-            showAlert('success', 'Course deleted');
-        } catch (error) {
-            showAlert('error', 'Failed to delete course');
-        }
-    };
-
-    // ---- Enroll Handler ----
-    const handleEnroll = async (e) => {
+    const handleCreateTeacher = async (e) => {
         e.preventDefault();
-        setEnrollLoading(true);
+        setTeacherLoading(true);
         try {
-            await adminAPI.enrollStudent({
-                studentId: parseInt(enrollForm.studentId),
-                courseId: parseInt(enrollForm.courseId)
+            const response = await fetch('https://qr-attendance-backend-6m6c.onrender.com/api/admin/teachers', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify(teacherForm)
             });
-            setEnrollForm({ studentId: '', courseId: '' });
-            showAlert('success', 'Student enrolled successfully!');
+
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Failed to onboard teacher');
+
+            setTeacherForm({ fullName: '', email: '', password: '', employeeId: '', phoneNumber: '', departmentId: '' });
+            await fetchAll();
+            showAlert('success', 'Teacher onboarded successfully!');
         } catch (error) {
-            showAlert('error', error.response?.data?.message || 'Enrollment failed');
+            showAlert('error', error.message);
         } finally {
-            setEnrollLoading(false);
+            setTeacherLoading(false);
         }
     };
 
     const tabs = [
-        { id: 'departments', label: <>Departments</>, count: departments.length },
-        { id: 'courses',     label: <> Courses</>,     count: courses.length },
-        { id: 'students',    label: <>Students</>,    count: students.length },
-        { id: 'teachers',    label: <>Teachers</>,    count: teachers.length },
-        { id: 'enroll',      label: <> Enroll</>,       count: null }
+        { id: 'courses', label: <><BookOpen size={18}/> Courses</>, count: courses.length },
+        { id: 'teachers', label: <><Presentation size={18}/> Teachers</>, count: teachers.length }
     ];
 
     return (
@@ -152,52 +126,37 @@ const AdminDashboard = () => {
             <Navbar />
             <div className="dashboard-content">
 
-                {/* Welcome */}
-                <div className="dashboard-welcome">
-                    <h2>Admin Dashboard   <Cog /></h2>
-                    <p>Manage departments, courses, and student enrollments</p>
+                <div className="dashboard-welcome" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                        <h2>Admin Dashboard <Cog size={24}/></h2>
+                        <p>Manage department courses and faculty members (CoD Level)</p>
+                    </div>
+                    <button onClick={logout} className="btn-delete" style={{width: 'auto', padding: '0 15px'}}>Logout</button>
                 </div>
 
-                {/* Alert */}
                 {alert && (
                     <div className={`admin-alert admin-alert-${alert.type}`}>
                         {alert.type === 'success' ? '✅' : '⚠️'} {alert.message}
                     </div>
                 )}
 
-                {/* Stats */}
                 <div className="stats-row">
-                    <div className="stat-card">
-                        <div className="stat-icon blue"><Landmark /></div>
-                        <div className="stat-info">
-                            <div className="stat-value">{departments.length}</div>
-                            <div className="stat-label">Departments</div>
-                        </div>
-                    </div>
                     <div className="stat-card">
                         <div className="stat-icon green"><BookOpen /></div>
                         <div className="stat-info">
                             <div className="stat-value">{courses.length}</div>
-                            <div className="stat-label">Courses</div>
-                        </div>
-                    </div>
-                    <div className="stat-card">
-                        <div className="stat-icon orange"><GraduationCap /></div>
-                        <div className="stat-info">
-                            <div className="stat-value">{students.length}</div>
-                            <div className="stat-label">Students</div>
+                            <div className="stat-label">Total Courses</div>
                         </div>
                     </div>
                     <div className="stat-card">
                         <div className="stat-icon purple"><Presentation /></div>
                         <div className="stat-info">
                             <div className="stat-value">{teachers.length}</div>
-                            <div className="stat-label">Teachers</div>
+                            <div className="stat-label">Total Faculty</div>
                         </div>
                     </div>
                 </div>
 
-                {/* Tabs */}
                 <div className="tabs-container">
                     <div className="tabs-header">
                         {tabs.map(tab => (
@@ -207,220 +166,71 @@ const AdminDashboard = () => {
                                 onClick={() => setActiveTab(tab.id)}
                             >
                                 {tab.label}
-                                {tab.count !== null && (
-                                    <span className="tab-badge">{tab.count}</span>
-                                )}
+                                {tab.count !== null && <span className="tab-badge">{tab.count}</span>}
                             </button>
                         ))}
                     </div>
 
-                    {/* Tab: Departments */}
-                    {activeTab === 'departments' && (
-                        <div className="tab-content">
-                            <div className="admin-two-col">
-
-                                {/* Add Department Form */}
-                                <div className="admin-form-card">
-                                    <h4 className="form-title">➕ Add Department</h4>
-                                    <form onSubmit={handleCreateDept}>
-                                        <div className="form-group">
-                                            <label>Department Name</label>
-                                            <input
-                                                type="text"
-                                                placeholder="e.g. Computer Science"
-                                                value={deptForm.departmentName}
-                                                onChange={e => setDeptForm(p => ({ ...p, departmentName: e.target.value }))}
-                                                required
-                                            />
-                                        </div>
-                                        <div className="form-group">
-                                            <label>Description (Optional)</label>
-                                            <input
-                                                type="text"
-                                                placeholder="Brief description"
-                                                value={deptForm.description}
-                                                onChange={e => setDeptForm(p => ({ ...p, description: e.target.value }))}
-                                            />
-                                        </div>
-                                        <button
-                                            type="submit"
-                                            className="btn-admin-submit"
-                                            disabled={deptLoading}
-                                        >
-                                            {deptLoading ? 'Creating...' : '+ Create Department'}
-                                        </button>
-                                    </form>
-                                </div>
-
-                                {/* Departments List */}
-                                <div className="admin-list-card">
-                                    <h4 className="form-title"><Landmark /> All Departments</h4>
-                                    {loading ? (
-                                        <div className="loading-spinner">Loading...</div>
-                                    ) : departments.length === 0 ? (
-                                        <div className="empty-state">
-                                            <span className="empty-icon"><Landmark /></span>
-                                            <p>No departments yet</p>
-                                        </div>
-                                    ) : (
-                                        <div className="admin-items-list">
-                                            {departments.map(dept => (
-                                                <div key={dept.id} className="admin-item">
-                                                    <div className="admin-item-info">
-                                                        <div className="admin-item-name">
-                                                            {dept.departmentName}
-                                                        </div>
-                                                        <div className="admin-item-meta">
-                                                            {dept.totalCourses} courses
-                                                            {dept.description && ` · ${dept.description}`}
-                                                        </div>
-                                                    </div>
-                                                    <button
-                                                        className="btn-delete"
-                                                        onClick={() => handleDeleteDept(dept.id, dept.departmentName)}
-                                                    >
-                                                        🗑
-                                                    </button>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Tab: Courses */}
+                    {/* TAB: COURSES */}
                     {activeTab === 'courses' && (
                         <div className="tab-content">
                             <div className="admin-two-col">
-
-                                {/* Add Course Form */}
                                 <div className="admin-form-card">
                                     <h4 className="form-title">➕ Add Course</h4>
                                     <form onSubmit={handleCreateCourse}>
                                         <div className="form-row-two">
                                             <div className="form-group">
                                                 <label>Course Code</label>
-                                                <input
-                                                    type="text"
-                                                    placeholder="e.g. CS401"
-                                                    value={courseForm.courseCode}
-                                                    onChange={e => setCourseForm(p => ({ ...p, courseCode: e.target.value }))}
-                                                    required
-                                                />
+                                                <input type="text" placeholder="e.g. COMP341" value={courseForm.courseCode} onChange={e => setCourseForm(p => ({ ...p, courseCode: e.target.value }))} required />
                                             </div>
                                             <div className="form-group">
                                                 <label>Credits</label>
-                                                <input
-                                                    type="number"
-                                                    placeholder="e.g. 3"
-                                                    value={courseForm.credits}
-                                                    onChange={e => setCourseForm(p => ({ ...p, credits: e.target.value }))}
-                                                />
+                                                <input type="number" placeholder="e.g. 3" value={courseForm.credits} onChange={e => setCourseForm(p => ({ ...p, credits: e.target.value }))} required />
                                             </div>
                                         </div>
                                         <div className="form-group">
                                             <label>Course Name</label>
-                                            <input
-                                                type="text"
-                                                placeholder="e.g. Database Systems"
-                                                value={courseForm.courseName}
-                                                onChange={e => setCourseForm(p => ({ ...p, courseName: e.target.value }))}
-                                                required
-                                            />
-                                        </div>
-                                        <div className="form-group">
-                                            <label>Semester</label>
-                                            <input
-                                                type="text"
-                                                placeholder="e.g. Spring 2026"
-                                                value={courseForm.semester}
-                                                onChange={e => setCourseForm(p => ({ ...p, semester: e.target.value }))}
-                                            />
-                                        </div>
-                                        <div className="form-group">
-                                            <label>Assign Teacher</label>
-                                            <select
-                                                value={courseForm.teacherId}
-                                                onChange={e => setCourseForm(p => ({ ...p, teacherId: e.target.value }))}
-                                                required
-                                            >
-                                                <option value="">Select Teacher</option>
-                                                {teachers.map(t => (
-                                                    <option key={t.id} value={t.id}>
-                                                        {t.fullName} ({t.employeeId})
-                                                    </option>
-                                                ))}
-                                            </select>
+                                            <input type="text" placeholder="e.g. Database Systems" value={courseForm.courseName} onChange={e => setCourseForm(p => ({ ...p, courseName: e.target.value }))} required />
                                         </div>
                                         <div className="form-group">
                                             <label>Department</label>
-                                            <select
-                                                value={courseForm.departmentId}
-                                                onChange={e => setCourseForm(p => ({ ...p, departmentId: e.target.value }))}
-                                                required
-                                            >
+                                            <select value={courseForm.departmentId} onChange={e => setCourseForm(p => ({ ...p, departmentId: e.target.value }))} required>
                                                 <option value="">Select Department</option>
-                                                {departments.map(d => (
-                                                    <option key={d.id} value={d.id}>
-                                                        {d.departmentName}
-                                                    </option>
-                                                ))}
+                                                {departments.map(d => <option key={d.id} value={d.id}>{d.departmentName}</option>)}
                                             </select>
                                         </div>
                                         <div className="form-group">
-                                            <label>Description (Optional)</label>
-                                            <input
-                                                type="text"
-                                                placeholder="Brief course description"
-                                                value={courseForm.description}
-                                                onChange={e => setCourseForm(p => ({ ...p, description: e.target.value }))}
-                                            />
-                                        </div>
-                                        <button
-                                            type="submit"
-                                            className="btn-admin-submit"
-                                            disabled={courseLoading}
-                                        >
+    <label>Assign Teacher</label>
+    <select value={courseForm.teacherId} onChange={e => setCourseForm(p => ({ ...p, teacherId: e.target.value }))} required>
+        <option value="">Select a Teacher</option>
+        {teachers.map(t => (
+            <option key={t.id} value={t.id}>
+                {t.user?.fullName || 'Unnamed'} (ID: {t.employeeId})
+            </option>
+        ))}
+    </select>
+</div>
+                                        <button type="submit" className="btn-admin-submit" disabled={courseLoading}>
                                             {courseLoading ? 'Creating...' : '+ Create Course'}
                                         </button>
                                     </form>
                                 </div>
 
-                                {/* Courses List */}
                                 <div className="admin-list-card">
                                     <h4 className="form-title">📚 All Courses</h4>
-                                    {loading ? (
-                                        <div className="loading-spinner">Loading...</div>
-                                    ) : courses.length === 0 ? (
-                                        <div className="empty-state">
-                                            <span className="empty-icon">📚</span>
-                                            <p>No courses yet</p>
-                                        </div>
-                                    ) : (
+                                    {loading ? <div className="loading-spinner">Loading...</div> : 
+                                     courses.length === 0 ? <p>No courses yet</p> : (
                                         <div className="admin-items-list">
                                             {courses.map(course => (
                                                 <div key={course.id} className="admin-item">
                                                     <div className="admin-item-info">
-                                                        <div className="admin-item-name">
-                                                            <span className="course-code">
-                                                                {course.courseCode}
-                                                            </span>
-                                                            {' '}{course.courseName}
-                                                        </div>
+                                                        <div className="admin-item-name"><span className="course-code" style={{fontWeight: 'bold', color: '#012F63'}}>{course.courseCode}</span> {course.courseName}</div>
                                                         <div className="admin-item-meta">
-                                                            👨‍🏫 {course.teacherName || 'Unassigned'}
-                                                            {' · '}
-                                                            🏛 {course.departmentName || 'N/A'}
-                                                        </div>
+    👨‍🏫 {course.teacher?.user?.fullName || 'Unassigned'}
+    {' · '}
+    🏛 {course.department?.departmentName || 'N/A'}
+</div>
                                                     </div>
-                                                    <button
-                                                        className="btn-delete"
-                                                        onClick={() => handleDeleteCourse(course.id, course.courseCode)}
-                                                    >
-                                                        🗑
-                                                    </button>
                                                 </div>
                                             ))}
                                         </div>
@@ -430,160 +240,74 @@ const AdminDashboard = () => {
                         </div>
                     )}
 
-                    {/* Tab: Students */}
-                    {activeTab === 'students' && (
-                        <div className="tab-content">
-                            {loading ? (
-                                <div className="loading-spinner">Loading...</div>
-                            ) : (
-                                <table className="attendance-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Student ID</th>
-                                            <th>Full Name</th>
-                                            <th>Email</th>
-                                            <th>Department</th>
-                                            <th>Year</th>
-                                            <th>Courses</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {students.map(s => (
-                                            <tr key={s.id}>
-                                                <td>
-                                                    <span style={{ fontFamily: 'DM Mono, monospace', fontSize: '12px' }}>
-                                                        {s.studentId}
-                                                    </span>
-                                                </td>
-                                                <td style={{ fontWeight: 600 }}>{s.fullName}</td>
-                                                <td style={{ color: '#7A8499' }}>{s.email}</td>
-                                                <td>{s.departmentName}</td>
-                                                <td>Year {s.yearOfStudy}</td>
-                                                <td>
-                                                    <span className="status-badge status-PRESENT">
-                                                        {s.totalEnrolledCourses} enrolled
-                                                    </span>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Tab: Teachers */}
+                    {/* TAB: TEACHERS */}
                     {activeTab === 'teachers' && (
                         <div className="tab-content">
-                            {loading ? (
-                                <div className="loading-spinner">Loading...</div>
-                            ) : (
-                                <table className="attendance-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Employee ID</th>
-                                            <th>Full Name</th>
-                                            <th>Email</th>
-                                            <th>Department</th>
-                                            <th>Courses</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {teachers.map(t => (
-                                            <tr key={t.id}>
-                                                <td>
-                                                    <span style={{ fontFamily: 'DM Mono, monospace', fontSize: '12px' }}>
-                                                        {t.employeeId}
-                                                    </span>
-                                                </td>
-                                                <td style={{ fontWeight: 600 }}>{t.fullName}</td>
-                                                <td style={{ color: '#7A8499' }}>{t.email}</td>
-                                                <td>{t.departmentName}</td>
-                                                <td>
-                                                    <span className="status-badge status-PRESENT">
-                                                        {t.totalCourses} courses
-                                                    </span>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Tab: Enroll Student */}
-                    {activeTab === 'enroll' && (
-                        <div className="tab-content">
                             <div className="admin-two-col">
+                                
+                                {/* Form: Add Teacher */}
                                 <div className="admin-form-card">
-                                    <h4 className="form-title">✅ Enroll Student in Course</h4>
-                                    <form onSubmit={handleEnroll}>
+                                    <h4 className="form-title">➕ Onboard New Faculty</h4>
+                                    <form onSubmit={handleCreateTeacher}>
                                         <div className="form-group">
-                                            <label>Select Student</label>
-                                            <select
-                                                value={enrollForm.studentId}
-                                                onChange={e => setEnrollForm(p => ({ ...p, studentId: e.target.value }))}
-                                                required
-                                            >
-                                                <option value="">Choose Student</option>
-                                                {students.map(s => (
-                                                    <option key={s.id} value={s.id}>
-                                                        {s.fullName} ({s.studentId})
-                                                    </option>
-                                                ))}
-                                            </select>
+                                            <label>Full Name</label>
+                                            <input type="text" placeholder="e.g. Dr. Alan Turing" value={teacherForm.fullName} onChange={e => setTeacherForm(p => ({ ...p, fullName: e.target.value }))} required />
+                                        </div>
+                                        <div className="form-row-two">
+                                            <div className="form-group">
+                                                <label>Email</label>
+                                                <input type="email" placeholder="Email" value={teacherForm.email} onChange={e => setTeacherForm(p => ({ ...p, email: e.target.value }))} required />
+                                            </div>
+                                            <div className="form-group">
+                                                <label>Temporary Password</label>
+                                                <input type="password" placeholder="Password" value={teacherForm.password} onChange={e => setTeacherForm(p => ({ ...p, password: e.target.value }))} required />
+                                            </div>
+                                        </div>
+                                        <div className="form-row-two">
+                                            <div className="form-group">
+                                                <label>Employee ID</label>
+                                                <input type="text" placeholder="EMP-001" value={teacherForm.employeeId} onChange={e => setTeacherForm(p => ({ ...p, employeeId: e.target.value }))} required />
+                                            </div>
+                                            <div className="form-group">
+                                                <label>Phone Number</label>
+                                                <input type="text" placeholder="0700..." value={teacherForm.phoneNumber} onChange={e => setTeacherForm(p => ({ ...p, phoneNumber: e.target.value }))} required />
+                                            </div>
                                         </div>
                                         <div className="form-group">
-                                            <label>Select Course</label>
-                                            <select
-                                                value={enrollForm.courseId}
-                                                onChange={e => setEnrollForm(p => ({ ...p, courseId: e.target.value }))}
-                                                required
-                                            >
-                                                <option value="">Choose Course</option>
-                                                {courses.map(c => (
-                                                    <option key={c.id} value={c.id}>
-                                                        {c.courseCode} — {c.courseName}
-                                                    </option>
-                                                ))}
+                                            <label>Department</label>
+                                            <select value={teacherForm.departmentId} onChange={e => setTeacherForm(p => ({ ...p, departmentId: e.target.value }))} required>
+                                                <option value="">Select Department</option>
+                                                {departments.map(d => <option key={d.id} value={d.id}>{d.departmentName}</option>)}
                                             </select>
                                         </div>
-                                        <button
-                                            type="submit"
-                                            className="btn-admin-submit"
-                                            disabled={enrollLoading}
-                                        >
-                                            {enrollLoading ? 'Enrolling...' : '✅ Enroll Student'}
+                                        <button type="submit" className="btn-admin-submit" disabled={teacherLoading}>
+                                            {teacherLoading ? 'Creating...' : '+ Onboard Teacher'}
                                         </button>
                                     </form>
                                 </div>
 
-                                <div className="admin-info-card">
-                                    <h4 className="form-title">ℹ️ Quick Info</h4>
-                                    <div className="info-stats">
-                                        <div className="info-stat">
-                                            <span className="info-stat-value">{students.length}</span>
-                                            <span className="info-stat-label">Total Students</span>
+                                <div className="admin-list-card">
+                                    <h4 className="form-title"><Presentation size={18} style={{marginRight:'8px'}}/> Active Faculty</h4>
+                                    {loading ? <div className="loading-spinner">Loading...</div> : 
+                                     teachers.length === 0 ? <p>No teachers yet</p> : (
+                                        <div className="admin-items-list">
+                                            {teachers.map(teacher => (
+                                                <div key={teacher.id} className="admin-item">
+                                                    <div className="admin-item-info">
+                                                        <div className="admin-item-name">{teacher.user?.fullName || 'Faculty Member'}</div>
+                                                        <div className="admin-item-meta">
+    ID: {teacher.employeeId} | {teacher.phoneNumber} | 🏛 {teacher.department?.departmentName || 'N/A'}
+</div>
+                                                    </div>
+                                                </div>
+                                            ))}
                                         </div>
-                                        <div className="info-stat">
-                                            <span className="info-stat-value">{courses.length}</span>
-                                            <span className="info-stat-label">Total Courses</span>
-                                        </div>
-                                        <div className="info-stat">
-                                            <span className="info-stat-value">{teachers.length}</span>
-                                            <span className="info-stat-label">Total Teachers</span>
-                                        </div>
-                                    </div>
-                                    <p className="info-note">
-                                        Students can also self-enroll from their dashboard under the
-                                        "Register Courses" tab.
-                                    </p>
+                                    )}
                                 </div>
+
                             </div>
                         </div>
                     )}
-
                 </div>
             </div>
         </div>

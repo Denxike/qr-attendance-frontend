@@ -1,70 +1,44 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/AuthContext'; // Verify this path is correct
 import '../css/Login.css';
-import { ScanQrCode,Eye, EyeClosed } from 'lucide-react';
+import { ScanQrCode, Eye, EyeClosed } from 'lucide-react';
 
-const API_URL = 'https://qr-attendance-backend-6m6c.onrender.com';
 const Login = () => {
-
     const navigate = useNavigate();
     const { login } = useAuth();
+    
+    // Using object state for cleaner form handling
+    const [formData, setFormData] = useState({
+        email: '',
+        password: ''
+    });
+    
     const [showPassword, setShowPassword] = useState(false);
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
-    const [apiError, setApiError] = useState('');
     const [loading, setLoading] = useState(false);
-    const [error, setError] = useState(''); 
+    const [error, setError] = useState('');
+
+    const handleChange = (e) => {
+        setFormData({
+            ...formData,
+            [e.target.name]: e.target.value
+        });
+        if (error) setError(''); // Clear error when user resumes typing
+    };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        setError('');
         setLoading(true);
-        setApiError('');
 
         try {
-            // ✅ Direct fetch - no axios, no imports needed
-            const response = await fetch(`${API_URL}/api/auth/login`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ email, password })
-            });
-        //      const text = await response.json();
-        // console.log('Response status:', response.status);
-        // console.log('Response text:', text);
-
-        // if (!text) {
-        //     setError('Server returned empty response. Backend may be down.');
-        //     return;
-        // }
-            const data = await response.json();
-
-            if (!response.ok) {
-                setApiError(data.message || 'Login failed');
-                return;
-            }
-
-            console.log('Login success:', data);
-
-            // Save to context
-            login({
-                userId: data.userId,
-                studentId: data.studentId,
-                teacherId: data.teacherId,
-                email: data.email,
-                fullName: data.fullName,
-                role: data.role
-            }, data.token);
-
-            // Redirect
-            if (data.role === 'STUDENT') navigate('/student/dashboard');
-            else if (data.role === 'TEACHER') navigate('/teacher/dashboard');
-            else if (data.role === 'ADMIN') navigate('/admin/dashboard');
-
-        } catch (error) {
-            console.error('Login error:', error);
-            setApiError('Cannot connect to server. Is Spring Boot running?');
+            // Assuming your AuthContext login function handles the fetch
+            // and internal navigation based on the user role.
+            await login(formData);
+        } catch (err) {
+            console.error('Login error:', err);
+            // Handle error response from server or network
+            setError(err.response?.data?.message || 'Invalid email or password');
         } finally {
             setLoading(false);
         }
@@ -73,51 +47,54 @@ const Login = () => {
     return (
         <div className="login-container">
             <div className="login-card">
-
                 <div className="login-header">
-                    <div className="logo"><ScanQrCode /></div>
+                    <div className="logo"><ScanQrCode size={32} /></div>
                     <h1>Welcome Back</h1>
                     <p>Sign in to your attendance account</p>
                 </div>
 
-                {apiError && (
-                    <div className="alert-error">⚠️ {apiError}</div>
+                {error && (
+                    <div className="alert-error">⚠️ {error}</div>
                 )}
 
                 <form onSubmit={handleSubmit}>
-
                     <div className="form-group">
-                        <label>Email Address</label>
+                        <label htmlFor="email">Email Address</label>
                         <input
+                            id="email"
                             type="email"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
+                            name="email"
+                            value={formData.email}
+                            onChange={handleChange}
                             placeholder="Enter your email"
                             required
                         />
                     </div>
 
                     <div className="form-group psw-group">
-                        <label>Password</label>
-
+                        <label htmlFor="password">Password</label>
                         <div className="psw-container">
-
-                        <input
-                            type={showPassword ? 'text' : 'password'}
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder="Enter your password"
-                            required
-                        />
-                        <button
-                            type="button"
-                            className="toggle-password"
-                            onClick={() => setShowPassword(!showPassword)}
-                        >
-                            {showPassword ? <EyeClosed /> : <Eye />}
-                        </button>
+                            <input
+                                id="password"
+                                type={showPassword ? 'text' : 'password'}
+                                name="password"
+                                value={formData.password}
+                                onChange={handleChange}
+                                placeholder="Enter your password"
+                                required
+                            />
+                            <button
+                                type="button"
+                                className="toggle-password"
+                                onClick={() => setShowPassword(!showPassword)}
+                            >
+                                {showPassword ? <EyeClosed size={20} /> : <Eye size={20} />}
+                            </button>
                         </div>
-                            
+                    </div>
+
+                    <div className="forgot-password-link" style={{ textAlign: 'right', marginBottom: '1rem' }}>
+                         <Link to="/forgot-password">Forgot Password?</Link>
                     </div>
 
                     <button
@@ -125,9 +102,8 @@ const Login = () => {
                         className={`btn-login ${loading ? 'loading' : ''}`}
                         disabled={loading}
                     >
-                        {loading ? '' : 'Sign In'}
+                        {loading ? 'Signing in...' : 'Sign In'}
                     </button>
-
                 </form>
 
                 <div className="login-footer">
@@ -135,7 +111,6 @@ const Login = () => {
                     Don't have an account?{' '}
                     <Link to="/register">Create Account</Link>
                 </div>
-
             </div>
         </div>
     );

@@ -69,18 +69,18 @@ export const AuthProvider = ({ children }) => {
             // Route based on role
             console.log('Routing based on role:', decoded.role);
             
-            if (decoded.role === 'SUPER_ADMIN') {
-                navigate('/super-admin-dashboard');
-            } else if (decoded.role === 'ADMIN') {
-                navigate('/admin-dashboard');
-            } else if (decoded.role === 'TEACHER') {
-                navigate('/teacher-dashboard');
-            } else if (decoded.role === 'STUDENT') {
-                navigate('/student-dashboard');
-            } else {
-                console.error('Unknown role:', decoded.role);
-                navigate('/');
-            }
+           // Inside AuthContext.jsx -> login() AND register() functions
+if (decoded.role === 'SUPER_ADMIN') {
+    navigate('/super-admin-dashboard'); // This one matched!
+} else if (decoded.role === 'ADMIN') {
+    navigate('/admin/dashboard');       // 🔴 ADDED SLASH
+} else if (decoded.role === 'TEACHER') {
+    navigate('/teacher/dashboard');     // 🔴 ADDED SLASH
+} else if (decoded.role === 'STUDENT') {
+    navigate('/student/dashboard');     // 🔴 ADDED SLASH
+} else {
+    navigate('/');
+}
             
             return response.data;
         } catch (error) {
@@ -117,18 +117,18 @@ export const AuthProvider = ({ children }) => {
             // Route based on role
             console.log('Routing after registration, role:', decoded.role);
             
-            if (decoded.role === 'SUPER_ADMIN') {
-                navigate('/super-admin-dashboard');
-            } else if (decoded.role === 'ADMIN') {
-                navigate('/admin-dashboard');
-            } else if (decoded.role === 'TEACHER') {
-                navigate('/teacher-dashboard');
-            } else if (decoded.role === 'STUDENT') {
-                navigate('/student-dashboard');
-            } else {
-                console.error('Unknown role:', decoded.role);
-                navigate('/');
-            }
+           // Inside AuthContext.jsx -> login() AND register() functions
+if (decoded.role === 'SUPER_ADMIN') {
+    navigate('/super-admin-dashboard'); // This one matched!
+} else if (decoded.role === 'ADMIN') {
+    navigate('/admin/dashboard');       // 🔴 ADDED SLASH
+} else if (decoded.role === 'TEACHER') {
+    navigate('/teacher/dashboard');     // 🔴 ADDED SLASH
+} else if (decoded.role === 'STUDENT') {
+    navigate('/student/dashboard');     // 🔴 ADDED SLASH
+} else {
+    navigate('/');
+}
             
             return response.data;
         } catch (error) {

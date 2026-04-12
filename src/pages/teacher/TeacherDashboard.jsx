@@ -1,85 +1,67 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { teacherAPI } from '../../services/api';
 import Navbar from '../../components/Navbar';
-import '../../css/TeacherDashboard.css';
-import { BookOpen, QrCode, School, Activity, Calculator } from 'lucide-react';
+import '../../css/AdminDashboard.css'; // Reusing your global dashboard styles
+import { BookOpen, QrCode, School, Activity, Calculator, StopCircle } from 'lucide-react';
 
 const TeacherDashboard = () => {
-    const { user } = useAuth();
-    console.log(user);
+    const { user, logout } = useAuth();
+    const token = localStorage.getItem('token');
 
     const [courses, setCourses] = useState([]);
     const [selectedCourse, setSelectedCourse] = useState(null);
+    
     const [activeSession, setActiveSession] = useState(null);
     const [sessionAttendance, setSessionAttendance] = useState([]);
+    
     const [loading, setLoading] = useState(true);
     const [generating, setGenerating] = useState(false);
+    
     const [timeLeft, setTimeLeft] = useState(null);
     const timerRef = useRef(null);
     const pollRef = useRef(null);
 
-    const [qrForm, setQrForm] = useState({
-        sessionName: '',
-        durationMinutes: 5
-    });
+    const [qrForm, setQrForm] = useState({ sessionName: '', durationMinutes: 5 });
 
-const fetchCourses = useCallback(async () => {
-    setLoading(true);
-    try {
-        const teacherId = user.teacherId || user.userId;
-        const response = await teacherAPI.getCourses(teacherId);
-        setCourses(response.data);
-    } catch (error) {
-        console.error('Failed to load courses:', error);
-    } finally {
-        setLoading(false);
-    }
-}, [user.teacherId, user.userId]);
-
-    const fetchSessionAttendance = useCallback(async (sessionId) => {
-        if(!sessionId) return;
+    // Fetch Courses
+    const fetchCourses = useCallback(async () => {
+        setLoading(true);
         try {
-            const response = await teacherAPI.getSessionAttendance(sessionId);
-            setSessionAttendance(response.data);
+            // Note: Update this endpoint if your backend route differs
+            const response = await fetch(`https://qr-attendance-backend-6m6c.onrender.com/api/admin/courses`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            const data = await response.json();
+            // Filter to only show courses assigned to this teacher
+            const myCourses = data.filter(c => c.teacher?.user?.id === user.userId);
+            setCourses(myCourses);
         } catch (error) {
-            console.error('Failed to fetch attendance:', error);
+            console.error('Failed to load courses', error);
+        } finally {
+            setLoading(false);
         }
-    }, []);
+    }, [user.userId, token]);
 
+    useEffect(() => { fetchCourses(); }, [fetchCourses]);
+
+    // Timer Logic
     useEffect(() => {
-        if (user?.teacherId || user?.userId) {
-        fetchCourses();
-    }
-    }, [fetchCourses, user?.teacherId, user?.userId]);
-    
-   useEffect(() => {
-        // Clear previous timer
-        if (timerRef.current) {
-            clearInterval(timerRef.current);
-        }
+        if (timerRef.current) clearInterval(timerRef.current);
 
-        if (!activeSession?.expiryTime) {
-             console.log('⏱️ No expiry time, skipping timer');
-            setTimeLeft(null);
+        if (!activeSession?.expiryTime || !activeSession?.isActive) {
+            setTimeLeft(activeSession?.isActive === false ? 'Ended' : null);
             return;
         }
-       console.log('⏱️ Starting timer for session:', activeSession.sessionId);
-       console.log('⏱️ Expiry time:', activeSession.expiryTime + 'Z');
-
 
         const updateTimer = () => {
-            const expiry = new Date(activeSession.expiryTime + 'Z');
-            const now = new Date();
+            const expiry = new Date(activeSession.expiryTime).getTime();
+            const now = new Date().getTime();
             const diff = Math.floor((expiry - now) / 1000);
 
-             console.log('⏱️ Timer tick - diff:', diff, 'seconds');
-            
             if (diff <= 0) {
-                console.log('⏱️ EXPIRED! Setting isActive to false');
                 setTimeLeft('Expired');
                 setActiveSession(prev => prev ? { ...prev, isActive: false } : null);
-                if (timerRef.current) clearInterval(timerRef.current);
+                clearInterval(timerRef.current);
             } else {
                 const mins = Math.floor(diff / 60);
                 const secs = diff % 60;
@@ -87,92 +69,66 @@ const fetchCourses = useCallback(async () => {
             }
         };
 
-        updateTimer(); // Run immediately
+        updateTimer();
         timerRef.current = setInterval(updateTimer, 1000);
+        return () => clearInterval(timerRef.current);
+    }, [activeSession?.expiryTime, activeSession?.isActive]);
 
-        return () => {
-            if (timerRef.current) {
-                clearInterval(timerRef.current);
+    // Polling Attendance Logic
+    const fetchSessionAttendance = useCallback(async (sessionId) => {
+        if (!sessionId) return;
+        try {
+            // Note: Ensure you have an endpoint to get attendance by session ID
+            const response = await fetch(`https://qr-attendance-backend-6m6c.onrender.com/api/attendance/session/${sessionId}`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (response.ok) {
+                const data = await response.json();
+                setSessionAttendance(data);
             }
-        };
-    }, [activeSession?.sessionId, activeSession?.expiryTime]);// ✅ Only depend on expiryTime, not whole object
+        } catch (error) {
+            console.error('Failed to fetch attendance', error);
+        }
+    }, [token]);
 
-    // Poll attendance every 5 seconds
     useEffect(() => {
-        // Clear previous poll
-        if (pollRef.current) {
-            clearInterval(pollRef.current);
-        }
+        if (pollRef.current) clearInterval(pollRef.current);
+        if (!activeSession?.isActive || !activeSession?.sessionId) return;
 
-        if (!activeSession?.isActive || !activeSession?.sessionId) {
-            return;
-        }
-
-        // Fetch immediately
         fetchSessionAttendance(activeSession.sessionId);
-
-        // Then poll every 5 seconds
         pollRef.current = setInterval(() => {
             fetchSessionAttendance(activeSession.sessionId);
         }, 5000);
 
-        return () => {
-            if (pollRef.current) {
-                clearInterval(pollRef.current);
-            }
-        };
+        return () => clearInterval(pollRef.current);
     }, [activeSession?.sessionId, activeSession?.isActive, fetchSessionAttendance]);
 
+    // Generate QR
     const handleGenerateQR = async (e) => {
-        if (e) e.preventDefault();
-         console.log('=== QR GENERATION DEBUG START ===');
-    console.log('1. Form submitted');
-    console.log('2. selectedCourse:', selectedCourse);
-    console.log('3. user:', user);
-    console.log('4. qrForm:', qrForm);
-    console.log('5. generating state:', generating);
-          if (generating) {
-        console.log('❌ BLOCKED: Already generating');
-        return;
-    }
-    
-    if (!selectedCourse) {
-        console.log('❌ BLOCKED: No course selected');
-        return;
-    }
+        e.preventDefault();
+        if (generating || !selectedCourse) return;
 
         setGenerating(true);
-         console.log('6. Set generating = true');
         try {
-            const requestData = {
-                courseId: selectedCourse.id,
-                sessionName: qrForm.sessionName,
-                durationMinutes: parseInt(qrForm.durationMinutes),
-                teacherId: user.teacherId
-            };
-             console.log('7. Request data:', requestData);
-        console.log('8. Calling API...');
-        
-        const response = await teacherAPI.generateQR(requestData);
-        
-        console.log('9. ✅ API Response received:', response);
-        console.log('10. Response data:', response.data);
-        console.log('11. Response.data.isActive:', response.data?.isActive);
-        console.log('12. Response.data.qrCodeImage:', response.data?.qrCodeImage?.substring(0, 50) + '...');
-        console.log('13. Response.data.qrCodeData:', response.data?.qrCodeData?.substring(0, 50) + '...');
-        
-        console.log('14. Setting activeSession...');
-        
-            setActiveSession(response.data);
-            console.log('15. Clearing attendance...');
-            setSessionAttendance([]);
-             console.log('16. Resetting form...');
-            setQrForm({ sessionName: '', durationMinutes: 5 });
-             console.log('17. ✅ Success!');
+            const response = await fetch('https://qr-attendance-backend-6m6c.onrender.com/api/qr/generate', { // Update URL to match your QrCodeController
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({
+                    courseId: selectedCourse.id,
+                    sessionName: qrForm.sessionName,
+                    durationMinutes: parseInt(qrForm.durationMinutes),
+                    teacherId: user.teacherId // Or however you get the specific Teacher entity ID
+                })
+            });
 
+            if (!response.ok) throw new Error('Failed to generate QR');
+            
+            const data = await response.json();
+            setActiveSession(data);
+            setSessionAttendance([]);
+            setQrForm({ sessionName: '', durationMinutes: 5 });
         } catch (error) {
-            console.error('Generate QR error:', error);
-            alert(error.response?.data?.message || 'Failed to generate QR code');
+            alert(error.message);
         } finally {
             setGenerating(false);
         }
@@ -181,7 +137,10 @@ const fetchCourses = useCallback(async () => {
     const handleDeactivate = async () => {
         if (!activeSession) return;
         try {
-            await teacherAPI.deactivateSession(activeSession.sessionId);
+            await fetch(`https://qr-attendance-backend-6m6c.onrender.com/api/qr/deactivate/${activeSession.sessionId}`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
             setActiveSession(prev => ({ ...prev, isActive: false }));
             setTimeLeft('Ended');
         } catch (error) {
@@ -189,24 +148,17 @@ const fetchCourses = useCallback(async () => {
         }
     };
 
-    const handleCourseSelect = (course) => {
-        setSelectedCourse(course);
-        setActiveSession(null);
-        setSessionAttendance([]);
-    };
-    console.log('🔍 Render check:');
-console.log('activeSession:', activeSession);
-console.log('activeSession?.isActive:', activeSession?.isActive);
-console.log('Will show QR?', activeSession?.isActive ? 'YES' : 'NO');
-
     return (
         <div className="dashboard">
             <Navbar />
             <div className="dashboard-content">
 
-                <div className="dashboard-welcome">
-                    <h2>Teacher Dashboard </h2>
-                    <p>Generate QR codes and track student attendance</p>
+                <div className="dashboard-welcome" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                        <h2>Teacher Dashboard <School size={24}/></h2>
+                        <p>Generate QR codes and track real-time attendance</p>
+                    </div>
+                    <button onClick={logout} className="btn-delete" style={{width: 'auto', padding: '0 15px'}}>Logout</button>
                 </div>
 
                 <div className="stats-row">
@@ -218,201 +170,136 @@ console.log('Will show QR?', activeSession?.isActive ? 'YES' : 'NO');
                         </div>
                     </div>
                     <div className="stat-card">
-                        <div className="stat-icon green">< Calculator /></div>
-                        <div className="stat-info">
-                            <div className="stat-value">{activeSession?.totalScans || 0}</div>
-                            <div className="stat-label">Students Scanned</div>
-                        </div>
-                    </div>
-                    <div className="stat-card">
                         <div className="stat-icon purple"><Activity /></div>
                         <div className="stat-info">
-                            <div className="stat-value">
-                                {activeSession?.isActive ? 'Active' : 'None'}
+                            <div className="stat-value" style={{ color: activeSession?.isActive ? '#1A7A45' : '#1A2340' }}>
+                                {activeSession?.isActive ? 'LIVE' : 'None'}
                             </div>
                             <div className="stat-label">Active Session</div>
                         </div>
                     </div>
+                    <div className="stat-card">
+                        <div className="stat-icon green"><Calculator /></div>
+                        <div className="stat-info">
+                            <div className="stat-value">{sessionAttendance.length}</div>
+                            <div className="stat-label">Students Scanned</div>
+                        </div>
+                    </div>
                 </div>
 
-                <div className="two-col">
+                <div className="admin-two-col">
 
-                    <div className="section">
-                        <div className="section-header">
-                            <h3><BookOpen /> My Courses</h3>
-                        </div>
-                        <div className="section-body">
-                            {loading ? (
-                                <div className="loading-spinner">Loading...</div>
-                            ) : courses.length === 0 ? (
-                                <div className="empty-state">
-                                    <div className="empty-icon"><BookOpen /></div>
-                                    <p>No courses assigned</p>
-                                </div>
-                            ) : (
-                                <div className="courses-list">
-                                    {courses.map(course => (
-                                        <div
-                                            key={course.id}
-                                            className={`course-item ${selectedCourse?.id === course.id ? 'active' : ''}`}
-                                            onClick={() => handleCourseSelect(course)}
-                                        >
-                                            <div className="course-item-left">
-                                                <span className="course-badge">
-                                                    {course.courseCode}
-                                                </span>
-                                                <div>
-                                                    <div className="course-item-name">
-                                                        {course.courseName}
-                                                    </div>
-                                                </div>
+                    {/* Left Column: Courses List */}
+                    <div className="admin-list-card">
+                        <h4 className="form-title"><BookOpen size={18} style={{marginRight: '8px'}}/> My Assigned Courses</h4>
+                        {loading ? (
+                            <div className="loading-spinner">Loading...</div>
+                        ) : courses.length === 0 ? (
+                            <div className="empty-state">
+                                <span className="empty-icon"><BookOpen /></span>
+                                <p>No courses assigned to you yet.</p>
+                            </div>
+                        ) : (
+                            <div className="admin-items-list">
+                                {courses.map(course => (
+                                    <div 
+                                        key={course.id} 
+                                        className="admin-item" 
+                                        style={{ cursor: 'pointer', border: selectedCourse?.id === course.id ? '2px solid #012F63' : '' }}
+                                        onClick={() => { setSelectedCourse(course); setActiveSession(null); }}
+                                    >
+                                        <div className="admin-item-info">
+                                            <div className="admin-item-name">
+                                                <span className="course-code" style={{fontWeight: 'bold', color: '#012F63'}}>{course.courseCode}</span> {course.courseName}
                                             </div>
+                                            <div className="admin-item-meta">{course.department?.departmentName || 'Department'}</div>
                                         </div>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="section">
-                        <div className="section-header">
-                            <h3>
-                                {activeSession?.isActive
-                                    ? <p style={{
-                                        display:"flex",
-                                        alignItems:"center",
-                                        gap:".5rem"
-                                    }}>
-                                        <School/>
-                                        Active Session 
-                                    </p>
-                                    :  <p style={{
-                                        display:"flex",
-                                        alignItems:"center",
-                                        gap:".5rem"
-                                    }}>
-                                        <QrCode/>
-                                       Generate QR Code
-                                    </p>}
-                            </h3>
-                        </div>
-                        <div className="section-body">
-                           {activeSession?.isActive ? (
-    <div className="qr-display">
-        <h3>DEBUG: QR Display Section Rendered!</h3>
-        <img
-            src={`data:image/png;base64,${activeSession.qrCodeImage}`}
-            alt="QR Code"
-            className="qr-image"
-            style={{ width: '300px', height: '300px', border: '2px solid red' }}
-        />
-        <div className="qr-info">
-            <div className="qr-course">{activeSession.courseName}</div>
-            <div className="qr-session">{activeSession.sessionName}</div>
-        </div>
-        <div className={`qr-timer ${timeLeft === 'Expired' ? 'expired' : ''}`}>
-            ⏱ {timeLeft || 'Loading...'}
-        </div>
-        <div className="qr-scans">
-            <span>{sessionAttendance.length}</span> students scanned
-        </div>
-        <button className="btn-deactivate" onClick={handleDeactivate}>
-            End Session
-        </button>
-    </div>
-                            ) : (
-                                selectedCourse ? (
-                                    <form className="generate-form" onSubmit={handleGenerateQR}>
-                                        <p style={{ marginBottom: '16px', color: '#666', fontSize: '14px' }}>
-                                            Generating for: <strong>{selectedCourse.courseCode} - {selectedCourse.courseName}</strong>
-                                        </p>
-                                        <div className="form-group">
-                                            <label>Session Name</label>
-                                            <input
-                                                type="text"
-                                                placeholder="e.g. Week 5 Lecture"
-                                                value={qrForm.sessionName}
-                                                onChange={e => setQrForm(prev => ({ ...prev, sessionName: e.target.value }))}
-                                                required
-                                            />
-                                        </div>
-                                        <div className="form-group">
-                                            <label>Duration</label>
-                                            <select
-                                                value={qrForm.durationMinutes}
-                                                onChange={e => setQrForm(prev => ({ ...prev, durationMinutes: e.target.value }))}
-                                            >
-                                                <option value="5">5 minutes</option>
-                                                <option value="10">10 minutes</option>
-                                                <option value="15">15 minutes</option>
-                                                <option value="30">30 minutes</option>
-                                            </select>
-                                        </div>
-                                        <div className="form-group">
-                                            <label>Location (Optional)</label>
-                                            <input
-                                                type="text"
-                                                placeholder="e.g. Room 301"
-                                                value={qrForm.location}
-                                                onChange={e => setQrForm(prev => ({ ...prev, location: e.target.value }))}
-                                            />
-                                        </div>
-                                        <button
-                                            type="submit"
-                                            className="btn-create-qr"
-                                            disabled={generating}
-                                        >
-                                            {generating ? 'Generating...' : '🔲 Generate QR Code'}
-                                        </button>
-                                    </form>
-                                ) : (
-                                    <div className="empty-state">
-                                        <div className="empty-icon">👈</div>
-                                        <p>Select a course to generate QR</p>
                                     </div>
-                                )
-                            )}
-                        </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
+                    {/* Right Column: QR Generator / Display */}
+                    <div className="admin-form-card">
+                        <h4 className="form-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            {activeSession?.isActive ? <><Activity size={18} color="#1A7A45"/> Live QR Session</> : <><QrCode size={18}/> Generate QR Code</>}
+                        </h4>
+
+                        {activeSession?.isActive ? (
+                            <div style={{ textAlign: 'center', padding: '20px 0' }}>
+                                <img 
+                                    src={`data:image/png;base64,${activeSession.qrCodeImage}`} 
+                                    alt="QR Code" 
+                                    style={{ width: '250px', height: '250px', border: '4px solid #012F63', borderRadius: '12px', padding: '10px', background: 'white' }}
+                                />
+                                <h3 style={{ marginTop: '20px', color: '#012F63' }}>{selectedCourse?.courseCode}</h3>
+                                <p style={{ color: '#7A8499' }}>{activeSession.sessionName}</p>
+                                
+                                <div style={{ fontSize: '24px', fontWeight: 'bold', margin: '20px 0', color: timeLeft === 'Expired' ? '#B31D1D' : '#1A2340' }}>
+                                    ⏱ {timeLeft}
+                                </div>
+                                
+                                <button className="btn-admin-submit" onClick={handleDeactivate} style={{ backgroundColor: '#B31D1D' }}>
+                                    <StopCircle size={18} style={{marginRight: '8px', verticalAlign: 'middle'}}/> End Session Early
+                                </button>
+                            </div>
+                        ) : selectedCourse ? (
+                            <form onSubmit={handleGenerateQR}>
+                                <div className="admin-alert admin-alert-success" style={{ padding: '10px' }}>
+                                    Selected: <strong>{selectedCourse.courseCode}</strong>
+                                </div>
+                                <div className="form-group">
+                                    <label>Session Title</label>
+                                    <input type="text" placeholder="e.g. Week 5 Lecture" value={qrForm.sessionName} onChange={e => setQrForm(prev => ({ ...prev, sessionName: e.target.value }))} required />
+                                </div>
+                                <div className="form-group">
+                                    <label>Timer Duration</label>
+                                    <select value={qrForm.durationMinutes} onChange={e => setQrForm(prev => ({ ...prev, durationMinutes: e.target.value }))}>
+                                        <option value="5">5 Minutes</option>
+                                        <option value="10">10 Minutes</option>
+                                        <option value="15">15 Minutes</option>
+                                    </select>
+                                </div>
+                                <button type="submit" className="btn-admin-submit" disabled={generating}>
+                                    {generating ? 'Generating...' : '🔲 Create QR Code'}
+                                </button>
+                            </form>
+                        ) : (
+                            <div className="empty-state">
+                                <span className="empty-icon">👈</span>
+                                <p>Select a course from the list to begin</p>
+                            </div>
+                        )}
+                    </div>
                 </div>
 
-                {activeSession && sessionAttendance.length > 0 && (
-                    <div className="section">
-                        <div className="section-header">
-                            <h3>✅ Students Who Scanned</h3>
-                            <span style={{ fontSize: '14px', color: '#666' }}>
-                                {sessionAttendance.length} students
-                            </span>
-                        </div>
-                        <div className="section-body" style={{ padding: 0 }}>
+                {/* Attendance Table */}
+                {activeSession && (
+                    <div className="admin-list-card" style={{ marginTop: '20px' }}>
+                        <h4 className="form-title">✅ Live Scans ({sessionAttendance.length})</h4>
+                        {sessionAttendance.length === 0 ? (
+                            <p style={{textAlign: 'center', color: '#7A8499', padding: '20px'}}>Waiting for students to scan...</p>
+                        ) : (
                             <table className="attendance-table">
                                 <thead>
                                     <tr>
-                                        <th>#</th>
-                                        <th>Student ID</th>
-                                        <th>Name</th>
-                                        <th>Time</th>
+                                        <th>Student Name</th>
+                                        <th>Scan Time</th>
                                         <th>Status</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {sessionAttendance.map((record, index) => (
+                                    {sessionAttendance.map((record) => (
                                         <tr key={record.id}>
-                                            <td>{index + 1}</td>
-                                            <td>{record.studentRegistrationId}</td>
-                                            <td>{record.studentName}</td>
+                                            <td style={{ fontWeight: 600 }}>{record.studentName}</td>
                                             <td>{new Date(record.markedAt).toLocaleTimeString()}</td>
-                                            <td>
-                                                <span className={`status-badge status-${record.status}`}>
-                                                    {record.status}
-                                                </span>
-                                            </td>
+                                            <td><span className="status-badge status-PRESENT">Present</span></td>
                                         </tr>
                                     ))}
                                 </tbody>
                             </table>
-                        </div>
+                        )}
                     </div>
                 )}
 
