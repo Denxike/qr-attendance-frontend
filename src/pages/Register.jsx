@@ -160,7 +160,7 @@ const Register = () => {
         <h2>📝 Register</h2>
         
         {error && <div className="error-message">{error}</div>}
-
+{/* 
         <div className="user-type-selector">
           <button
             type="button"
@@ -176,7 +176,7 @@ const Register = () => {
           >
             👨‍🏫 Teacher
           </button>
-        </div>
+        </div> */}
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">

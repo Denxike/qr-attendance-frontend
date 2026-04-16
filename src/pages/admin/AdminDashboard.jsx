@@ -118,7 +118,7 @@ const AdminDashboard = () => {
 
     const tabs = [
         { id: 'courses', label: <><BookOpen size={18}/> Courses</>, count: courses.length },
-        { id: 'teachers', label: <><Presentation size={18}/> Teachers</>, count: teachers.length }
+        { id: 'teachers', label: <><Presentation size={18}/> Lecturers</>, count: teachers.length }
     ];
 
     return (
@@ -131,7 +131,7 @@ const AdminDashboard = () => {
                         <h2>Admin Dashboard <Cog size={24}/></h2>
                         <p>Manage department courses and faculty members (CoD Level)</p>
                     </div>
-                    <button onClick={logout} className="btn-delete" style={{width: 'auto', padding: '0 15px'}}>Logout</button>
+                    {/* <button onClick={logout} className="btn-delete" style={{width: 'auto', padding: '0 15px'}}>Logout</button> */}
                 </div>
 
                 {alert && (
@@ -200,9 +200,9 @@ const AdminDashboard = () => {
                                             </select>
                                         </div>
                                         <div className="form-group">
-    <label>Assign Teacher</label>
+    <label>Assign Lecturer</label>
     <select value={courseForm.teacherId} onChange={e => setCourseForm(p => ({ ...p, teacherId: e.target.value }))} required>
-        <option value="">Select a Teacher</option>
+        <option value="">Select a Lecturer</option>
         {teachers.map(t => (
             <option key={t.id} value={t.id}>
                 {t.user?.fullName || 'Unnamed'} (ID: {t.employeeId})

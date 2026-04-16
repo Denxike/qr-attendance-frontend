@@ -711,3 +711,198 @@
     font-size: 14px;
     font-weight: 500;
 }
+/* ==========================================================
+   DASHBOARD LAYOUT (Courses, QR Generator, Live Scans)
+   ========================================================== */
+
+/* The Two-Column Grid */
+.admin-two-col { 
+    display: grid; 
+    grid-template-columns: 1fr 1fr; 
+    gap: 24px; 
+    margin-top: 24px; 
+}
+
+/* Beautiful Floating Cards */
+.admin-list-card, .admin-form-card { 
+    background: #ffffff; 
+    border-radius: 12px; 
+    padding: 24px; 
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); 
+    border: 1px solid #E5E9F2; 
+}
+
+/* Card Titles */
+.form-title { 
+    color: #012F63; 
+    margin-top: 0; 
+    margin-bottom: 20px; 
+    border-bottom: 2px solid #F0F7FF; 
+    padding-bottom: 12px; 
+    font-size: 1.1rem;
+}
+
+/* Course List Styling */
+.admin-items-list { 
+    display: flex; 
+    flex-direction: column; 
+    gap: 12px; 
+}
+
+.admin-item { 
+    padding: 16px; 
+    border-radius: 8px; 
+    border: 1px solid #E5E9F2; 
+    transition: all 0.2s ease; 
+    background: #FAFCFF; 
+}
+
+.admin-item:hover { 
+    transform: translateY(-2px); 
+    box-shadow: 0 4px 8px rgba(1, 47, 99, 0.1); 
+    border-color: #012F63;
+}
+
+/* Form Inputs */
+.form-group label { 
+    display: block; 
+    margin-bottom: 8px; 
+    font-weight: 600; 
+    color: #1A2340; 
+    font-size: 0.9rem;
+}
+
+.form-group input, .form-group select { 
+    width: 100%; 
+    padding: 12px; 
+    border: 1px solid #D1D5DB; 
+    border-radius: 8px; 
+    margin-bottom: 20px; 
+    font-family: inherit;
+}
+
+.form-group input:focus, .form-group select:focus {
+    outline: none;
+    border-color: #012F63;
+    box-shadow: 0 0 0 3px rgba(1, 47, 99, 0.1);
+}
+
+/* Primary Button */
+.btn-admin-submit { 
+    background: #012F63; 
+    color: white; 
+    border: none; 
+    padding: 14px 20px; 
+    border-radius: 8px; 
+    cursor: pointer; 
+    width: 100%; 
+    font-weight: 600; 
+    font-size: 1rem;
+    transition: background 0.2s ease;
+}
+
+.btn-admin-submit:hover { 
+    background: #011f42; 
+}
+
+.btn-admin-submit:disabled {
+    background: #9CA3AF;
+    cursor: not-allowed;
+}
+
+/* Live Attendance Table */
+.attendance-table { 
+    width: 100%; 
+    border-collapse: collapse; 
+    margin-top: 10px;
+}
+
+.attendance-table th {
+    background: #F8FAFC;
+    color: #64748B;
+    font-weight: 600;
+    text-transform: uppercase;
+    font-size: 0.8rem;
+    padding: 12px;
+    text-align: left;
+}
+
+.attendance-table td { 
+    padding: 16px 12px; 
+    border-bottom: 1px solid #F1F5F9; 
+    color: #1E293B;
+}
+
+.status-badge.status-PRESENT { 
+    background: #DCFCE7; 
+    color: #166534; 
+    padding: 6px 12px; 
+    border-radius: 20px; 
+    font-size: 0.8rem; 
+    font-weight: 700; 
+}
+/* ==========================================================
+   SECURE TOKEN DISPLAY
+   ========================================================== */
+
+.secure-token-wrapper {
+    margin-top: 1.5rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid #e2e8f0;
+    width: 100%;
+}
+
+.token-label {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #475569;
+    margin-bottom: 0.5rem;
+}
+
+.secure-token-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 0.5rem 0.5rem 0.5rem 1rem;
+}
+
+.token-value {
+    color: #0f172a;
+    font-size: 1rem;
+    letter-spacing: 1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.token-actions {
+    display: flex;
+    gap: 0.25rem;
+}
+
+.btn-token-action {
+    background: transparent;
+    border: none;
+    color: #64748b;
+    padding: 0.5rem;
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s ease;
+}
+
+.btn-token-action:hover {
+    background: #e2e8f0;
+    color: #012F63; /* Matches your primary deep blue */
+}
+
+.token-warning {
+    font-size: 0.8rem;
+    color: #94a3b8;
+    margin-top: 0.75rem;
+    font-style: italic;
+}

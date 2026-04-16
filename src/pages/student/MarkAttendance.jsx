@@ -3,7 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { studentAPI } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import Navbar from '../../components/Navbar';
-import '../../css/StudentDashboard.css';
+import { QrCode, CheckCircle2, AlertCircle, Info, Camera, ScanLine, Pointer } from 'lucide-react';
+import '../../css/MarkAttendance.css'; // 👈 Using the new isolated CSS
 
 const MarkAttendance = () => {
     const { user } = useAuth();
@@ -14,11 +15,9 @@ const MarkAttendance = () => {
     const [message, setMessage] = useState({ type: '', text: '' });
 
     useEffect(() => {
-        // Get token from URL if exists
         const urlToken = searchParams.get('token');
         if (urlToken) {
             setToken(urlToken);
-            // Auto-submit if token from QR scan
             handleSubmit(null, urlToken);
         }
     }, [searchParams]);
@@ -29,7 +28,7 @@ const MarkAttendance = () => {
         const tokenToSubmit = qrToken || token;
         
         if (!tokenToSubmit) {
-            setMessage({ type: 'error', text: 'Please enter a QR token' });
+            setMessage({ type: 'error', text: 'Please enter a QR token to proceed.' });
             return;
         }
 
@@ -38,45 +37,40 @@ const MarkAttendance = () => {
 
         try {
             const requestData = {
-            studentId: Number(user.studentId), // ✅ Ensure it's a number
-            qrToken: String(tokenToSubmit)     // ✅ Ensure it's a string
-        };
-            const response = await studentAPI.markAttendance(requestData);
+                studentId: Number(user.studentId), 
+                qrToken: String(tokenToSubmit)     
+            };
+            
+            await studentAPI.markAttendance(requestData);
 
             setMessage({ 
                 type: 'success', 
-                text: 'Attendance marked successfully! ✅' 
+                text: 'Attendance marked successfully! Redirecting to dashboard...' 
             });
             
             setToken('');
 
-            // Redirect to dashboard after 2 seconds
             setTimeout(() => {
                 navigate('/student-dashboard');
             }, 2000);
 
         } catch (error){
-    console.error('❌ Mark attendance error:', error);
-    console.error('Error response:', error.response?.data);
-    console.error('Error status:', error.response?.status);
-    
-    let errorMessage = 'Failed to mark attendance. Please try again.';
-    
-    if (error.response?.status === 400) {
-        errorMessage = 'Invalid request. Please check the QR code and try again.';
-    } else if (error.response?.status === 401) {
-        errorMessage = 'Session expired. Please login again.';
-    } else if (error.response?.status === 404) {
-        errorMessage = 'QR code not found or expired.';
-    } else if (error.response?.data?.message) {
-        errorMessage = error.response.data.message;
-    }
-    
-    setMessage({ 
-        type: 'error', 
-        text: errorMessage
-    });
-} finally {
+            console.error('❌ Mark attendance error:', error);
+            
+            let errorMessage = 'Failed to mark attendance. Please try again.';
+            
+            if (error.response?.status === 400) {
+                errorMessage = 'Invalid request. Please check the QR code and try again.';
+            } else if (error.response?.status === 401) {
+                errorMessage = 'Session expired. Please login again.';
+            } else if (error.response?.status === 404) {
+                errorMessage = 'QR code not found or expired.';
+            } else if (error.response?.data?.message) {
+                errorMessage = error.response.data.message;
+            }
+            
+            setMessage({ type: 'error', text: errorMessage });
+        } finally {
             setLoading(false);
         }
     };
@@ -84,69 +78,80 @@ const MarkAttendance = () => {
     return (
         <div className="student-dashboard">
             <Navbar />
-            <div className="dashboard-container">
-                <div className="dashboard-header">
-                    <h1>📱 Mark Attendance</h1>
-                    <p>Scan QR code or enter token manually</p>
-                </div>
+            
+            <div className="ma-wrapper">
+                <div className="ma-container">
+                    
+                    {/* Header */}
+                    <div className="ma-header">
+                        <h1><QrCode size={28} color="#2563eb" /> Scan QR Code</h1>
+                        <p>Register your presence for this session</p>
+                    </div>
 
-                <div className="tab-content">
-                    <div className="qr-scanner-section">
-                        <h2>Enter QR Token</h2>
-                        <p style={{ color: '#666', marginBottom: '30px' }}>
-                            Scan the QR code displayed by your teacher, or enter the token manually below
-                        </p>
-
+                    {/* Main Interaction Card */}
+                    <div className="ma-card">
+                        
+                        {/* Dynamic Alert Messages */}
                         {message.text && (
-                            <div 
-                                style={{
-                                    padding: '15px 20px',
-                                    borderRadius: '10px',
-                                    marginBottom: '20px',
-                                    background: message.type === 'success' ? '#d4edda' : '#f8d7da',
-                                    color: message.type === 'success' ? '#155724' : '#721c24',
-                                    border: `1px solid ${message.type === 'success' ? '#c3e6cb' : '#f5c6cb'}`,
-                                    fontWeight: '600'
-                                }}
-                            >
-                                {message.text}
+                            <div className={`ma-alert ${message.type}`}>
+                                <div className="ma-alert-icon">
+                                    {message.type === 'success' 
+                                        ? <CheckCircle2 size={20} /> 
+                                        : <AlertCircle size={20} />}
+                                </div>
+                                <div>{message.text}</div>
                             </div>
                         )}
 
+                        {/* Manual Entry Form */}
                         <form onSubmit={handleSubmit}>
-                            <div className="qr-input-container">
+                            <div className="ma-input-group">
                                 <input
                                     type="text"
-                                    className="qr-input"
-                                    placeholder="Enter QR token here..."
+                                    className="ma-input"
+                                    placeholder="Enter manual token..."
                                     value={token}
                                     onChange={(e) => setToken(e.target.value)}
-                                    disabled={loading}
+                                    disabled={loading || message.type === 'success'}
                                 />
                             </div>
 
                             <button 
                                 type="submit" 
-                                className="submit-btn"
-                                disabled={loading || !token}
+                                className="btn-ma-submit"
+                                disabled={loading || !token || message.type === 'success'}
                             >
-                                {loading ? 'Marking Attendance...' : '✓ Mark Attendance'}
+                                {loading ? (
+                                    'Verifying...'
+                                ) : (
+                                    <>
+                                        <ScanLine size={20} />
+                                        Mark Attendance
+                                    </>
+                                )}
                             </button>
                         </form>
-
-                        <div style={{ marginTop: '40px', color: '#666' }}>
-                            <p><strong>How to use:</strong></p>
-                            <ol style={{ textAlign: 'left', maxWidth: '500px', margin: '20px auto' }}>
-                                <li>Open your phone's camera or QR scanner app</li>
-                                <li>Point it at the QR code on your teacher's screen</li>
-                                <li>Tap the notification/link that appears</li>
-                                <li>Your attendance will be marked automatically!</li>
-                            </ol>
-                            <p style={{ marginTop: '20px' }}>
-                                Or copy the token from your teacher and paste it above.
-                            </p>
-                        </div>
                     </div>
+
+                    {/* How-To Guide */}
+                    <div className="ma-instructions">
+                        <h3><Info size={18} /> How to mark attendance</h3>
+                        <ul className="ma-instructions-list">
+                            <li className="ma-step">
+                                <div className="ma-step-icon"><Camera size={16} /></div>
+                                <span>Open your phone's camera and point it at the teacher's screen.</span>
+                            </li>
+                            <li className="ma-step">
+                                <div className="ma-step-icon"><Pointer size={16} /></div>
+                                <span>Tap the notification banner that appears on your screen.</span>
+                            </li>
+                            <li className="ma-step">
+                                <div className="ma-step-icon"><CheckCircle2 size={16} /></div>
+                                <span>Wait for the success message. Your attendance is saved!</span>
+                            </li>
+                        </ul>
+                    </div>
+
                 </div>
             </div>
         </div>

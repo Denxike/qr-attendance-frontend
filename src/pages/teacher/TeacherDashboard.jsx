@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import Navbar from '../../components/Navbar';
-import '../../css/AdminDashboard.css'; // Reusing your global dashboard styles
-import { BookOpen, QrCode, School, Activity, Calculator, StopCircle } from 'lucide-react';
+import '../../css/TeacherDashboard.css'; 
+import { BookOpen, QrCode, School, Activity, Calculator, StopCircle, Eye, EyeOff, Copy } from 'lucide-react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 
 const TeacherDashboard = () => {
-    const { user, logout } = useAuth();
+    const { user } = useAuth();
     const token = localStorage.getItem('token');
 
     const [courses, setCourses] = useState([]);
@@ -19,22 +21,33 @@ const TeacherDashboard = () => {
     
     const [timeLeft, setTimeLeft] = useState(null);
     const timerRef = useRef(null);
-    const pollRef = useRef(null);
 
+    const [showToken, setShowToken] = useState(false);
     const [qrForm, setQrForm] = useState({ sessionName: '', durationMinutes: 5 });
 
-    // Fetch Courses
+    // ==========================================
+    // Report & Filter States
+    // ==========================================
+    const [courseReport, setCourseReport] = useState([]);
+    const [reportFilter, setReportFilter] = useState('ThisMonth'); // Default to This Month
+    const [fetchingReport, setFetchingReport] = useState(false);
+
+    // 1. Fetch Courses
     const fetchCourses = useCallback(async () => {
         setLoading(true);
         try {
-            // Note: Update this endpoint if your backend route differs
-            const response = await fetch(`https://qr-attendance-backend-6m6c.onrender.com/api/admin/courses`, {
-                headers: { 'Authorization': `Bearer ${token}` }
+            const response = await fetch(`http://localhost:8080/api/teacher/courses`, {
+                headers: { 
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                }
             });
+            if (!response.ok) throw new Error("Server error");
             const data = await response.json();
-            // Filter to only show courses assigned to this teacher
-            const myCourses = data.filter(c => c.teacher?.user?.id === user.userId);
-            setCourses(myCourses);
+            if (Array.isArray(data)) {
+                const myCourses = data.filter(c => c.teacher?.user?.id === user.userId);
+                setCourses(myCourses);
+            }
         } catch (error) {
             console.error('Failed to load courses', error);
         } finally {
@@ -44,100 +57,209 @@ const TeacherDashboard = () => {
 
     useEffect(() => { fetchCourses(); }, [fetchCourses]);
 
-    // Timer Logic
+    // 2. Countdown Timer Logic
     useEffect(() => {
         if (timerRef.current) clearInterval(timerRef.current);
-
         if (!activeSession?.expiryTime || !activeSession?.isActive) {
             setTimeLeft(activeSession?.isActive === false ? 'Ended' : null);
             return;
         }
 
         const updateTimer = () => {
-            const expiry = new Date(activeSession.expiryTime).getTime();
-            const now = new Date().getTime();
-            const diff = Math.floor((expiry - now) / 1000);
-
+            const diff = Math.floor((new Date(activeSession.expiryTime).getTime() - new Date().getTime()) / 1000);
             if (diff <= 0) {
                 setTimeLeft('Expired');
                 setActiveSession(prev => prev ? { ...prev, isActive: false } : null);
                 clearInterval(timerRef.current);
             } else {
-                const mins = Math.floor(diff / 60);
-                const secs = diff % 60;
-                setTimeLeft(`${mins}:${secs.toString().padStart(2, '0')}`);
+                setTimeLeft(`${Math.floor(diff / 60)}:${(diff % 60).toString().padStart(2, '0')}`);
             }
         };
-
         updateTimer();
         timerRef.current = setInterval(updateTimer, 1000);
         return () => clearInterval(timerRef.current);
     }, [activeSession?.expiryTime, activeSession?.isActive]);
 
-    // Polling Attendance Logic
-    const fetchSessionAttendance = useCallback(async (sessionId) => {
-        if (!sessionId) return;
+    // 3. UNIFIED LIVE POLLING
+    useEffect(() => {
+        let pollInterval;
+        const currentSessionId = activeSession?.id;
+        
+        if (activeSession?.isActive && currentSessionId) {
+            const fetchLiveUpdates = async () => {
+                try {
+                    const headers = { 'Authorization': `Bearer ${localStorage.getItem('token')}` };
+                    const countRes = await fetch(`http://localhost:8080/api/attendance/session/${currentSessionId}/count`, { headers });
+                    if (countRes.ok) {
+                        const countData = await countRes.json();
+                        setActiveSession(prev => ({ ...prev, scans: countData.scans }));
+                    }
+
+                    const listRes = await fetch(`http://localhost:8080/api/attendance/session/${currentSessionId}`, { headers });
+                    if (listRes.ok) {
+                        const listData = await listRes.json();
+                        setSessionAttendance(Array.isArray(listData) ? listData : []);
+                    }
+                } catch (error) {
+                    console.error("Polling error:", error);
+                }
+            };
+            fetchLiveUpdates();
+            pollInterval = setInterval(fetchLiveUpdates, 3000);
+        }
+        return () => { if (pollInterval) clearInterval(pollInterval); };
+    }, [activeSession?.id, activeSession?.isActive]);
+
+    // ==========================================
+    // MATRIX REPORT GENERATOR ENGINE
+    // ==========================================
+    const fetchCourseReport = async (courseId) => {
+        setFetchingReport(true);
         try {
-            // Note: Ensure you have an endpoint to get attendance by session ID
-            const response = await fetch(`https://qr-attendance-backend-6m6c.onrender.com/api/attendance/session/${sessionId}`, {
+            const res = await fetch(`http://localhost:8080/api/attendance/course/${courseId}/report`, {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
-            if (response.ok) {
-                const data = await response.json();
-                setSessionAttendance(data);
-            }
+            if (res.ok) setCourseReport(await res.json());
         } catch (error) {
-            console.error('Failed to fetch attendance', error);
+            console.error("Failed to fetch report", error);
+        } finally {
+            setFetchingReport(false);
         }
-    }, [token]);
+    };
 
-    useEffect(() => {
-        if (pollRef.current) clearInterval(pollRef.current);
-        if (!activeSession?.isActive || !activeSession?.sessionId) return;
+    // Filter Logic: 'All Time', 'ThisMonth', 'Last7Days'
+    const filteredReportData = courseReport.filter(record => {
+        if (reportFilter === 'All') return true;
+        const recordDate = new Date(record.markedAt);
+        const now = new Date();
+        
+        if (reportFilter === 'ThisMonth') {
+            return recordDate.getMonth() === now.getMonth() && recordDate.getFullYear() === now.getFullYear();
+        }
+        if (reportFilter === 'Last7Days') {
+            const sevenDaysAgo = new Date();
+            sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+            return recordDate >= sevenDaysAgo;
+        }
+        return true;
+    });
 
-        fetchSessionAttendance(activeSession.sessionId);
-        pollRef.current = setInterval(() => {
-            fetchSessionAttendance(activeSession.sessionId);
-        }, 5000);
+    // --- PIVOT TABLE LOGIC ---
+    // 1. Get unique sessions & their dates
+    const sessionDetails = {};
+    filteredReportData.forEach(r => {
+        if (!sessionDetails[r.sessionName]) {
+            // Extracts Date & Time (e.g., "Apr 15, 10:00 AM")
+            sessionDetails[r.sessionName] = new Date(r.markedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        }
+    });
+    const uniqueSessions = Object.keys(sessionDetails);
 
-        return () => clearInterval(pollRef.current);
-    }, [activeSession?.sessionId, activeSession?.isActive, fetchSessionAttendance]);
+    // 2. Group by Student
+    const studentGroups = {};
+    filteredReportData.forEach(record => {
+        if (!studentGroups[record.studentId]) {
+            studentGroups[record.studentId] = {
+                studentName: record.studentName,
+                studentId: record.studentId,
+                attendanceMap: {}
+            };
+        }
+        studentGroups[record.studentId].attendanceMap[record.sessionName] = true;
+    });
 
-    // Generate QR
+    // 3. Build Matrix Rows (Calculate Percentages & Absences)
+    const matrixRows = Object.values(studentGroups).map(student => {
+        let attendedCount = 0;
+        const sessionData = uniqueSessions.map(sessionName => {
+            if (student.attendanceMap[sessionName]) {
+                attendedCount++;
+                return '✔ Present';
+            }
+            return '✖ Absent';
+        });
+        
+        return {
+            ...student,
+            sessionData,
+            percentage: uniqueSessions.length > 0 ? Math.round((attendedCount / uniqueSessions.length) * 100) : 0
+        };
+    });
+
+    // --- PDF GENERATOR ---
+    const exportReportToPDF = () => {
+        // Landscape mode ('l') allows for many columns to fit cleanly
+        const doc = new jsPDF('landscape'); 
+        
+        // Header Text
+        doc.setFontSize(16);
+        doc.text(`ATTENDANCE REGISTER`, 14, 15);
+        
+        doc.setFontSize(11);
+        doc.setTextColor(50);
+        // Lecturer info
+        doc.text(`Lecturer: ${user?.fullName || 'N/A'} (EMP ID: ${user?.employeeId || 'N/A'})`, 14, 23);
+        // Course info
+        doc.text(`Course: ${selectedCourse?.courseCode} - ${selectedCourse?.courseName}`, 14, 29);
+        // Print Details
+        doc.text(`Report Period: ${reportFilter === 'ThisMonth' ? 'Current Month' : reportFilter === 'Last7Days' ? 'Last 7 Days' : 'All Time'}`, 14, 35);
+        doc.text(`Generated on: ${new Date().toLocaleString()}`, 14, 41);
+
+        // Dynamic Columns
+        const tableColumns = ["Student Name", "Student ID", ...uniqueSessions.map(s => `${s}\n(${sessionDetails[s]})`), "Total %"];
+        
+        // Dynamic Rows
+        const tableRows = matrixRows.map(student => [
+            student.studentName || 'Unknown',
+            student.studentId || 'N/A',
+            ...student.sessionData.map(status => status.includes('✔') ? 'P' : 'A'), // Uses 'P' and 'A' to save space in PDF
+            `${student.percentage}%`
+        ]);
+
+        // Generate Table
+        autoTable(doc, {
+            head: [tableColumns],
+            body: tableRows,
+            startY: 46,
+            theme: 'grid',
+            headStyles: { fillColor: [1, 47, 99], halign: 'center' },
+            bodyStyles: { halign: 'center' },
+            columnStyles: {
+                0: { halign: 'left', fontStyle: 'bold' }, // Student Name aligned left
+                1: { halign: 'left' } // ID aligned left
+            },
+            styles: { fontSize: 9, cellPadding: 3 }
+        });
+
+        doc.save(`${selectedCourse?.courseCode || 'Course'}_Register.pdf`);
+    };
+
+    // 4. Generate QR
     const handleGenerateQR = async (e) => {
         e.preventDefault();
-        if (generating || !selectedCourse) return;
-
+        if (!selectedCourse) return;
         setGenerating(true);
         try {
-            const response = await fetch('https://qr-attendance-backend-6m6c.onrender.com/api/qr/generate', { // Update URL to match your QrCodeController
+            const response = await fetch('http://localhost:8080/api/teacher/generate-qr', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                body: JSON.stringify({
-                    courseId: selectedCourse.id,
-                    sessionName: qrForm.sessionName,
-                    durationMinutes: parseInt(qrForm.durationMinutes),
-                    teacherId: user.teacherId // Or however you get the specific Teacher entity ID
-                })
+                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ courseId: selectedCourse.id, sessionName: qrForm.sessionName, durationMinutes: parseInt(qrForm.durationMinutes) })
             });
-
-            if (!response.ok) throw new Error('Failed to generate QR');
-            
-            const data = await response.json();
-            setActiveSession(data);
-            setSessionAttendance([]);
-            setQrForm({ sessionName: '', durationMinutes: 5 });
+            if (!response.ok) throw new Error("Failed to generate QR Code");
+            setActiveSession(await response.json()); 
+            setSessionAttendance([]); 
         } catch (error) {
-            alert(error.message);
+            alert(error.message); 
         } finally {
             setGenerating(false);
         }
     };
 
+    // 5. End Session Early
     const handleDeactivate = async () => {
         if (!activeSession) return;
         try {
-            await fetch(`https://qr-attendance-backend-6m6c.onrender.com/api/qr/deactivate/${activeSession.sessionId}`, {
+            await fetch(`http://localhost:8080/api/qr/deactivate/${activeSession.sessionId || activeSession.id}`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` }
             });
@@ -158,7 +280,6 @@ const TeacherDashboard = () => {
                         <h2>Teacher Dashboard <School size={24}/></h2>
                         <p>Generate QR codes and track real-time attendance</p>
                     </div>
-                    <button onClick={logout} className="btn-delete" style={{width: 'auto', padding: '0 15px'}}>Logout</button>
                 </div>
 
                 <div className="stats-row">
@@ -181,14 +302,13 @@ const TeacherDashboard = () => {
                     <div className="stat-card">
                         <div className="stat-icon green"><Calculator /></div>
                         <div className="stat-info">
-                            <div className="stat-value">{sessionAttendance.length}</div>
+                            <div className="stat-value">{activeSession?.scans || sessionAttendance.length}</div>
                             <div className="stat-label">Students Scanned</div>
                         </div>
                     </div>
                 </div>
 
                 <div className="admin-two-col">
-
                     {/* Left Column: Courses List */}
                     <div className="admin-list-card">
                         <h4 className="form-title"><BookOpen size={18} style={{marginRight: '8px'}}/> My Assigned Courses</h4>
@@ -206,7 +326,13 @@ const TeacherDashboard = () => {
                                         key={course.id} 
                                         className="admin-item" 
                                         style={{ cursor: 'pointer', border: selectedCourse?.id === course.id ? '2px solid #012F63' : '' }}
-                                        onClick={() => { setSelectedCourse(course); setActiveSession(null); }}
+                                        onClick={() => { 
+                                            setSelectedCourse(course); 
+                                            setActiveSession(null); 
+                                            setSessionAttendance([]); 
+                                            setCourseReport([]); // Clears old reports
+                                            setReportFilter('ThisMonth'); // Default back to month
+                                        }}
                                     >
                                         <div className="admin-item-info">
                                             <div className="admin-item-name">
@@ -238,6 +364,37 @@ const TeacherDashboard = () => {
                                 
                                 <div style={{ fontSize: '24px', fontWeight: 'bold', margin: '20px 0', color: timeLeft === 'Expired' ? '#B31D1D' : '#1A2340' }}>
                                     ⏱ {timeLeft}
+                                </div>
+
+                                <div className="secure-token-wrapper">
+                                    <p className="token-label">Session Token:</p>
+                                    <div className="secure-token-box">
+                                    <span className="token-value" style={{ fontFamily: showToken ? 'monospace' : 'inherit' }}>
+                                            {showToken ? (activeSession.sessionToken || activeSession.token) : '••••••••••••••••••••••••••••••••'}
+                                        </span>
+                                        
+                                        <div className="token-actions">
+                                            <button 
+                                                type="button" 
+                                                className="btn-token-action"
+                                                onClick={() => setShowToken(!showToken)}
+                                            >
+                                                {showToken ? <EyeOff size={18} /> : <Eye size={18} />}
+                                            </button>
+                                            
+                                            <button 
+                                                type="button" 
+                                                className="btn-token-action"
+                                                onClick={() => {
+                                                    navigator.clipboard.writeText(activeSession.sessionToken || activeSession.token);
+                                                    alert("Token copied to clipboard!"); 
+                                                }}
+                                            >
+                                                <Copy size={18} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <p className="token-warning">Only share this token directly with students who cannot scan the QR code.</p>
                                 </div>
                                 
                                 <button className="btn-admin-submit" onClick={handleDeactivate} style={{ backgroundColor: '#B31D1D' }}>
@@ -274,34 +431,338 @@ const TeacherDashboard = () => {
                     </div>
                 </div>
 
-                {/* Attendance Table */}
-                {activeSession && (
-                    <div className="admin-list-card" style={{ marginTop: '20px' }}>
-                        <h4 className="form-title">✅ Live Scans ({sessionAttendance.length})</h4>
-                        {sessionAttendance.length === 0 ? (
-                            <p style={{textAlign: 'center', color: '#7A8499', padding: '20px'}}>Waiting for students to scan...</p>
-                        ) : (
-                            <table className="attendance-table">
-                                <thead>
-                                    <tr>
-                                        <th>Student Name</th>
-                                        <th>Scan Time</th>
-                                        <th>Status</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {sessionAttendance.map((record) => (
-                                        <tr key={record.id}>
-                                            <td style={{ fontWeight: 600 }}>{record.studentName}</td>
-                                            <td>{new Date(record.markedAt).toLocaleTimeString()}</td>
-                                            <td><span className="status-badge status-PRESENT">Present</span></td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        )}
+                {/* MATRIX COURSE REPORTS SECTION */}
+                {/* ENHANCED ATTENDANCE REGISTER SECTION */}
+{selectedCourse && (
+    <div className="admin-list-card" style={{ marginTop: '20px' }}>
+        <div style={{ 
+            display: 'flex', 
+            justifyContent: 'space-between', 
+            alignItems: 'center', 
+            flexWrap: 'wrap', 
+            gap: '10px',
+            marginBottom: '20px'
+        }}>
+            <div>
+                <h4 className="form-title" style={{ margin: '0 0 5px 0' }}>
+                    📊 Attendance Register: {selectedCourse.courseCode}
+                </h4>
+                <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
+                    {selectedCourse.courseName}
+                </p>
+            </div>
+            
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <select 
+                    value={reportFilter} 
+                    onChange={(e) => setReportFilter(e.target.value)}
+                    style={{ 
+                        padding: '8px 12px', 
+                        borderRadius: '6px', 
+                        border: '1px solid #cbd5e1',
+                        backgroundColor: 'white',
+                        fontSize: '14px',
+                        cursor: 'pointer',
+                        outline: 'none'
+                    }}
+                >
+                    <option value="ThisMonth">📅 This Month</option>
+                    <option value="Last7Days">📆 Last 7 Days</option>
+                    <option value="All">📋 All Time</option>
+                </select>
+                
+                <button 
+                    className="btn-submit" 
+                    onClick={() => fetchCourseReport(selectedCourse.id)} 
+                    disabled={fetchingReport} 
+                    style={{ 
+                        width: 'auto', 
+                        padding: '8px 16px', 
+                        fontSize: '14px', 
+                        backgroundColor: '#0f172a',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px'
+                    }}
+                >
+                    {fetchingReport ? '⏳ Loading...' : '🔄 Load Register'}
+                </button>
+                
+                <button 
+                    className="btn-submit" 
+                    onClick={exportReportToPDF} 
+                    disabled={matrixRows.length === 0} 
+                    style={{ 
+                        width: 'auto', 
+                        padding: '8px 16px', 
+                        fontSize: '14px', 
+                        backgroundColor: '#dc2626',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px'
+                    }}
+                >
+                    📄 Export PDF
+                </button>
+            </div>
+        </div>
+
+        {/* Summary Stats */}
+        {courseReport.length > 0 && (
+            <div style={{ 
+                display: 'grid', 
+                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', 
+                gap: '15px',
+                marginBottom: '20px',
+                padding: '15px',
+                backgroundColor: '#f8fafc',
+                borderRadius: '8px'
+            }}>
+                <div>
+                    <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '4px' }}>Total Sessions</div>
+                    <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#0f172a' }}>
+                        {uniqueSessions.length}
                     </div>
-                )}
+                </div>
+                <div>
+                    <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '4px' }}>Students Enrolled</div>
+                    <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#0f172a' }}>
+                        {matrixRows.length}
+                    </div>
+                </div>
+                <div>
+                    <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '4px' }}>Total Records</div>
+                    <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#0f172a' }}>
+                        {filteredReportData.length}
+                    </div>
+                </div>
+                <div>
+                    <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '4px' }}>Avg Attendance</div>
+                    <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#16a34a' }}>
+                        {matrixRows.length > 0 
+                            ? Math.round(matrixRows.reduce((sum, s) => sum + s.percentage, 0) / matrixRows.length)
+                            : 0}%
+                    </div>
+                </div>
+            </div>
+        )}
+
+        {/* Main Table */}
+        {matrixRows.length === 0 ? (
+            <div className="empty-state" style={{ marginTop: '15px', padding: '40px 20px' }}>
+                <span className="empty-icon"><BookOpen size={48} /></span>
+                <p style={{ fontSize: '16px', marginTop: '15px' }}>
+                    {fetchingReport 
+                        ? 'Loading attendance data...' 
+                        : 'Click "Load Register" to view attendance matrix'}
+                </p>
+                <p style={{ fontSize: '13px', color: '#64748b', marginTop: '8px' }}>
+                    Select a time period and load the register to see detailed attendance
+                </p>
+            </div>
+        ) : (
+            <div style={{ 
+                overflowX: 'auto', 
+                marginTop: '15px',
+                border: '1px solid #e2e8f0',
+                borderRadius: '8px'
+            }}>
+                <table className="attendance-table" style={{ 
+                    whiteSpace: 'nowrap',
+                    width: '100%',
+                    borderCollapse: 'separate',
+                    borderSpacing: 0
+                }}>
+                    <thead>
+                        <tr style={{ backgroundColor: '#f1f5f9' }}>
+                            <th style={{ 
+                                position: 'sticky', 
+                                left: 0, 
+                                backgroundColor: '#f1f5f9',
+                                zIndex: 10,
+                                minWidth: '180px',
+                                textAlign: 'left',
+                                padding: '12px',
+                                borderBottom: '2px solid #cbd5e1'
+                            }}>
+                                Student Name
+                            </th>
+                            <th style={{ 
+                                position: 'sticky', 
+                                left: '180px', 
+                                backgroundColor: '#f1f5f9',
+                                zIndex: 10,
+                                minWidth: '120px',
+                                textAlign: 'left',
+                                padding: '12px',
+                                borderBottom: '2px solid #cbd5e1'
+                            }}>
+                                Student ID
+                            </th>
+                            
+                            {uniqueSessions.map((sessionName, idx) => (
+                                <th key={idx} style={{ 
+                                    textAlign: 'center',
+                                    padding: '12px',
+                                    minWidth: '100px',
+                                    borderBottom: '2px solid #cbd5e1'
+                                }}>
+                                    <div style={{ fontWeight: '600', marginBottom: '4px' }}>
+                                        {sessionName}
+                                    </div>
+                                    <div style={{ 
+                                        fontSize: '11px', 
+                                        fontWeight: 'normal', 
+                                        color: '#64748b' 
+                                    }}>
+                                        {sessionDetails[sessionName]}
+                                    </div>
+                                </th>
+                            ))}
+                            
+                            <th style={{ 
+                                textAlign: 'center', 
+                                backgroundColor: '#0f172a',
+                                color: 'white',
+                                padding: '12px',
+                                fontWeight: '600',
+                                borderBottom: '2px solid #cbd5e1'
+                            }}>
+                                Attendance %
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {matrixRows.map((student, index) => (
+                            <tr key={index} style={{ 
+                                backgroundColor: index % 2 === 0 ? 'white' : '#f8fafc',
+                                borderBottom: '1px solid #e2e8f0'
+                            }}>
+                                <td style={{ 
+                                    position: 'sticky', 
+                                    left: 0, 
+                                    backgroundColor: index % 2 === 0 ? 'white' : '#f8fafc',
+                                    zIndex: 5,
+                                    fontWeight: '600',
+                                    padding: '12px',
+                                    borderRight: '1px solid #e2e8f0'
+                                }}>
+                                    {student.studentName}
+                                </td>
+                                <td style={{ 
+                                    position: 'sticky', 
+                                    left: '180px', 
+                                    backgroundColor: index % 2 === 0 ? 'white' : '#f8fafc',
+                                    zIndex: 5,
+                                    color: '#64748b',
+                                    padding: '12px',
+                                    borderRight: '1px solid #e2e8f0',
+                                    fontFamily: 'monospace',
+                                    fontSize: '13px'
+                                }}>
+                                    {student.studentId}
+                                </td>
+                                
+                                {student.sessionData.map((status, idx) => (
+                                    <td key={idx} style={{ 
+                                        textAlign: 'center',
+                                        padding: '12px'
+                                    }}>
+                                        <span style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            width: '32px',
+                                            height: '32px',
+                                            borderRadius: '6px',
+                                            fontWeight: '600',
+                                            fontSize: '14px',
+                                            backgroundColor: status.includes('✔') ? '#dcfce7' : '#fee2e2',
+                                            color: status.includes('✔') ? '#166534' : '#991b1b'
+                                        }}>
+                                            {status.includes('✔') ? '✔' : '✖'}
+                                        </span>
+                                    </td>
+                                ))}
+                                
+                                <td style={{ 
+                                    textAlign: 'center', 
+                                    fontWeight: 'bold',
+                                    fontSize: '16px',
+                                    padding: '12px',
+                                    backgroundColor: '#f8fafc'
+                                }}>
+                                    <span style={{ 
+                                        color: student.percentage < 50 
+                                            ? '#dc2626' 
+                                            : student.percentage < 75 
+                                                ? '#ea580c' 
+                                                : '#16a34a',
+                                        padding: '4px 12px',
+                                        borderRadius: '6px',
+                                        backgroundColor: student.percentage < 50 
+                                            ? '#fee2e2' 
+                                            : student.percentage < 75 
+                                                ? '#ffedd5' 
+                                                : '#dcfce7'
+                                    }}>
+                                        {student.percentage}%
+                                    </span>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        )}
+
+        {/* Legend */}
+        {matrixRows.length > 0 && (
+            <div style={{ 
+                marginTop: '15px', 
+                padding: '12px', 
+                backgroundColor: '#f8fafc', 
+                borderRadius: '6px',
+                display: 'flex',
+                gap: '20px',
+                fontSize: '13px',
+                color: '#64748b'
+            }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ 
+                        display: 'inline-block', 
+                        width: '20px', 
+                        height: '20px', 
+                        borderRadius: '4px', 
+                        backgroundColor: '#dcfce7',
+                        color: '#166534',
+                        textAlign: 'center',
+                        lineHeight: '20px',
+                        fontWeight: '600'
+                    }}>✔</span>
+                    Present
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ 
+                        display: 'inline-block', 
+                        width: '20px', 
+                        height: '20px', 
+                        borderRadius: '4px', 
+                        backgroundColor: '#fee2e2',
+                        color: '#991b1b',
+                        textAlign: 'center',
+                        lineHeight: '20px',
+                        fontWeight: '600'
+                    }}>✖</span>
+                    Absent
+                </div>
+                <div style={{ marginLeft: 'auto', fontStyle: 'italic' }}>
+                    Period: {reportFilter === 'ThisMonth' ? 'Current Month' : reportFilter === 'Last7Days' ? 'Last 7 Days' : 'All Time'}
+                </div>
+            </div>
+        )}
+    </div>
+)}
 
             </div>
         </div>

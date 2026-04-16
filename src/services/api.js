@@ -1,15 +1,16 @@
 import axios from 'axios';
 
 
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080' ||'https://qr-attendance-backend-6m6c.onrender.com';
+const BASE_URL = 'http://localhost:8080' ;
 
 const api = axios.create({
-    baseURL: 'https://qr-attendance-backend-6m6c.onrender.com',
+    baseURL: 'http://localhost:8080',
     headers: {
         'Content-Type': 'application/json'
     }
     // ✅ No withCredentials - causes preflight issues
 });
+
 
 api.interceptors.request.use(
     (config) => {
@@ -76,14 +77,14 @@ export const authAPI = {
 export const studentAPI = {
     getEnrolledCourses: (studentId) =>
         api.get(`/api/students/${studentId}/courses`),
-    getAttendanceHistory: (studentId) =>
-        api.get(`/api/attendance/student/${studentId}`),
+     getAttendanceHistory: (studentId) => 
+        api.get(`/api/attendance/student/${studentId}/history`),
     getAttendanceByCourse: (studentId, courseId) =>
         api.get(`/api/attendance/student/${studentId}/course/${courseId}`),
-    markAttendance: (data) =>
+   markAttendance: (data) => 
         api.post('/api/attendance/mark', data),
     getAvailableCourses: (studentId) =>
-        api.get(`/api/courses/available/${studentId}`),
+        api.get(`/api/students/${studentId}/available-courses`),
     
     selfEnroll: (studentId, courseId) =>
         api.post(`/api/students/${studentId}/enroll/${courseId}`),
